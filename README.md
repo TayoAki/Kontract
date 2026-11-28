@@ -6,6 +6,8 @@ It has two kinds of account. A **prime** (the business bidding as the prime cont
 
 ![Kontract workspace](docs/screenshot.png)
 
+How it works under the hood (data, jobs, outside services, and how to rebuild production) is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 It's built around the playbook for winning your first contract with no experience:
 
 1. **Pick work you understand.** Services, not products. Few attachments. A small-business set-aside. At least a week to respond.
