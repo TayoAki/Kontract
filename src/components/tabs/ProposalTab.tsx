@@ -1,21 +1,23 @@
 "use client";
 
 import type { Editor } from "@tiptap/react";
-import { Copy, FileDown, FileText, Loader2, Printer, Send, Sparkles, Square, ThumbsDown, Trophy } from "lucide-react";
+import { Copy, FileDown, Files, FileText, Loader2, Printer, Send, Sparkles, Square, ThumbsDown, Trophy } from "lucide-react";
 import { useCallback, useState } from "react";
 import { bidTotals } from "@/lib/bid-math";
 import { stageLabel } from "@/lib/deal";
 import { daysUntil, formatDate, money } from "@/lib/format";
 import type { Level } from "@/lib/fit-score";
+import { whoFills } from "@/lib/form-fill";
 import { findPlaceholders } from "@/lib/placeholders";
 import type { Deal } from "@/lib/types";
 import { Markdown } from "../Markdown";
 import { DocEditor } from "../DocEditor";
-import { useApp, type Tab } from "../state";
+import { flushSaves, useApp, useIsTracked, type Tab } from "../state";
 import { useDraft } from "../useDraft";
 import { Badge, Button, Card, Empty, ErrorNote, LevelIcon, Note, Section } from "../ui";
-import { copyDoc, downloadWord as wordFile, printHtml, slug } from "../doc-actions";
+import { copyDoc, downloadPackage, downloadPdf, downloadWord as wordFile, printHtml, slug } from "../doc-actions";
 import { downloadText } from "./SubsTab";
+import { dealForms, ProposalForms } from "./ProposalForms";
 
 interface Check {
   level: Level;
@@ -26,6 +28,7 @@ interface Check {
 
 function useReadiness(deal: Deal): Check[] {
   const profile = useApp((s) => s.profile);
+  const docs = useApp((s) => Boolean(s.status?.docs));
   const t = bidTotals(deal.pricing);
   const days = daysUntil(deal.opportunity.responseDeadline);
   const selected = deal.subs.find((s) => s.status === "selected");
@@ -33,7 +36,12 @@ function useReadiness(deal: Deal): Check[] {
   const attachments = deal.opportunity.attachments?.length ?? 0;
   const amendments = (deal.opportunity.versions ?? 1) - 1;
   const blanks = findPlaceholders(deal.proposal ?? "");
-  const forms = deal.details?.noticeId === deal.opportunity.id ? deal.details.forms : [];
+  const details = deal.details?.noticeId === deal.opportunity.id ? deal.details : null;
+  const forms = details?.forms ?? [];
+  // Only the forms that are yours to fill: a sub's consent form or a reference's questionnaire isn't.
+  const pdfForms = dealForms(deal).filter((d) => /\.pdf$/i.test(d.name) && whoFills(d.name) === "you");
+  const filled = pdfForms.filter((d) => deal.filledForms?.some((f) => f.docId === d.id)).length;
+  const limit = details?.pageLimit?.value ?? null;
   const missing = [
     !profile?.companyName && "company name",
     !profile?.uei && "UEI",
@@ -78,10 +86,28 @@ function useReadiness(deal: Deal): Check[] {
             : { level: "good" as const, label: "No blanks left", detail: "Every [placeholder] is filled in." },
         ]
       : []),
+    ...(limit
+      ? [
+          deal.proposalPages == null
+            ? { level: "ok" as const, label: `Page limit: ${limit}`, detail: `"${details!.pageLimit!.quote}" Make the PDF to count your pages.` }
+            : deal.proposalPages > limit
+              ? { level: "bad" as const, label: `${deal.proposalPages} pages, over the ${limit}-page limit`, detail: `"${details!.pageLimit!.quote}" Cut it down before you send it.` }
+              : { level: "good" as const, label: `${deal.proposalPages} of ${limit} pages`, detail: "Within the page limit." },
+        ]
+      : []),
+    ...(docs && pdfForms.length
+      ? [
+          filled === pdfForms.length
+            ? { level: "good" as const, label: `${filled} form${filled === 1 ? "" : "s"} filled`, detail: "Sign each one and add your prices where it asks." }
+            : { level: "ok" as const, label: `${filled} of ${pdfForms.length} forms filled`, detail: "Fill the rest from your profile below." },
+        ]
+      : []),
     {
       level: "ok",
-      label: forms.length ? `Fill in ${forms.length} form${forms.length === 1 ? "" : "s"}` : "Follow the instructions",
-      detail: forms.length
+      label: docs && pdfForms.length ? "Follow the submission instructions" : forms.length ? `Fill in ${forms.length} form${forms.length === 1 ? "" : "s"}` : "Follow the instructions",
+      detail: docs && pdfForms.length
+        ? "Check the notice for how to submit (email or portal) and how to name the files."
+        : forms.length
         ? `${forms.slice(0, 4).join(", ")}${forms.length > 4 ? "…" : ""}. Check the notice for page limits and how to submit.`
         : `Check ${attachments ? `all ${attachments} attachment${attachments === 1 ? "" : "s"}` : "the notice"} for required forms, page limits and how to submit (email or portal).`,
     },
@@ -97,6 +123,10 @@ export function ProposalTab({ deal }: { deal: Deal }) {
   const draft = useDraft();
   const [editor, setEditor] = useState<Editor | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [making, setMaking] = useState<"pdf" | "package" | null>(null);
+  const docs = useApp((s) => Boolean(s.status?.docs));
+  const track = useApp((s) => s.track);
+  const tracked = useIsTracked(deal.id);
   const checks = useReadiness(deal);
   const onReady = useCallback((e: Editor | null) => setEditor(e), []);
   const save = useCallback((md: string) => updateDeal(deal.id, (d) => ({ ...d, proposal: md })), [deal.id, updateDeal]);
@@ -112,6 +142,45 @@ export function ProposalTab({ deal }: { deal: Deal }) {
       setExporting(false);
     }
   }
+  // A real PDF from the docs service (page numbers, a header, the page count for the limit check); printing otherwise.
+  async function makePdf() {
+    if (!editor) return;
+    if (!docs) {
+      if (!printHtml(editor.getHTML(), deal.opportunity.title)) say("Allow pop-ups to print or save as PDF.");
+      return;
+    }
+    setMaking("pdf");
+    try {
+      if (!tracked) track(deal.id);
+      await flushSaves();
+      const pages = await downloadPdf(editor, deal.id, "proposal", `proposal-${slug(deal.opportunity.title)}.pdf`);
+      if (pages) updateDeal(deal.id, (d) => ({ ...d, proposalPages: pages }));
+    } catch (err) {
+      say(`Couldn't make the PDF: ${(err as Error).message}`);
+    } finally {
+      setMaking(null);
+    }
+  }
+
+  async function makePackage() {
+    if (!editor) return;
+    setMaking("package");
+    try {
+      if (!tracked) track(deal.id);
+      await flushSaves();
+      const formIds = dealForms(deal)
+        .filter((d) => deal.filledForms?.some((f) => f.docId === d.id))
+        .map((d) => d.id);
+      const out = await downloadPackage(editor, deal.id, formIds, `submission-${slug(deal.opportunity.title)}.pdf`);
+      if (out.proposalPages) updateDeal(deal.id, (d) => ({ ...d, proposalPages: out.proposalPages }));
+      say(out.forms ? `Downloaded: the proposal and ${out.forms} filled form${out.forms === 1 ? "" : "s"} in one PDF.` : "Downloaded: the proposal. Fill the forms above to add them.");
+    } catch (err) {
+      say(`Couldn't put the package together: ${(err as Error).message}`);
+    } finally {
+      setMaking(null);
+    }
+  }
+
   const text = draft.busy ? draft.text : (deal.proposal ?? "");
   const submitted = deal.stage === "submitted" || deal.stage === "won" || deal.stage === "lost";
 
@@ -141,6 +210,8 @@ export function ProposalTab({ deal }: { deal: Deal }) {
         </Card>
       </Section>
 
+      <ProposalForms deal={deal} />
+
       <Section
         title="Proposal"
         subtitle={claude ? "Claude drafts it from the notice, your price and your company profile. Edit before sending." : "A fill-in-the-blanks draft from your price and profile (AI drafting is off on this site). Fill in each highlighted [blank] before sending."}
@@ -163,13 +234,27 @@ export function ProposalTab({ deal }: { deal: Deal }) {
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!editor}
-                  onClick={() => editor && !printHtml(editor.getHTML(), deal.opportunity.title) && say("Allow pop-ups to print or save as PDF.")}
-                  aria-label="Print or save as PDF"
-                  title="Print or save as PDF"
+                  disabled={!editor || Boolean(making)}
+                  busy={making === "pdf"}
+                  onClick={() => void makePdf()}
+                  aria-label={docs ? "Download as PDF" : "Print or save as PDF"}
+                  title={docs ? "Download as PDF, with page numbers" : "Print or save as PDF"}
                 >
-                  <Printer className="size-3.5" /> PDF
+                  {docs ? <FileDown className="size-3.5" /> : <Printer className="size-3.5" />} PDF
                 </Button>
+                {docs && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!editor || Boolean(making)}
+                    busy={making === "package"}
+                    onClick={() => void makePackage()}
+                    aria-label="Download the submission package"
+                    title="One PDF: the proposal, then the filled forms"
+                  >
+                    <Files className="size-3.5" /> Package
+                  </Button>
+                )}
                 <Button size="sm" variant="ghost" disabled={!editor} onClick={() => editor && void copyDoc(editor).then((ok) => say(ok ? "Copied with formatting" : "Couldn't copy. Select the text and copy it instead."))} aria-label="Copy proposal" title="Copy (pastes formatted into email or Word)">
                   <Copy className="size-3.5" /> Copy
                 </Button>
@@ -196,7 +281,10 @@ export function ProposalTab({ deal }: { deal: Deal }) {
             <Markdown source={text} />
           </div>
         )}
-        {deal.proposal && !draft.busy && <Note>Edit it right here. Read it start to finish and replace every highlighted [placeholder] before you send it. Word downloads a .docx; the printer icon saves a PDF.</Note>}
+        {deal.proposal && !draft.busy && <Note>
+            Edit it right here. Read it start to finish and replace every highlighted [placeholder] before you send it.{" "}
+            {docs ? "Word downloads a .docx, PDF a numbered PDF, and Package one PDF with the filled forms after it." : "Word downloads a .docx; the printer icon saves a PDF."}
+          </Note>}
       </Section>
 
       <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">

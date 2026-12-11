@@ -43,6 +43,7 @@ Needs Node 22.13 or newer (it uses the built-in `node:sqlite`). Open http://loca
 | `BETTER_AUTH_SECRET` | Signs session cookies | Optional locally (one is generated into the data folder). Set it in production: `openssl rand -base64 32`. Set `BETTER_AUTH_URL` to the public URL too. |
 | `FIRECRAWL_API_KEY` | **Read their website** on a sub's card or bench record (email, phone, license numbers, services, area), and reading state and local bid pages and their public documents | firecrawl.dev. 1 credit a page: up to 2 per website (home + contact page, cached a month) and 1 per state/local bid page (cached 6 hours). The free plan has 1,000 credits a month. |
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` | The paid daily-leads plan for subcontractors (Checkout and the billing portal) | A Stripe account, a recurring Price for the plan, and a webhook to `https://<your-domain>/api/stripe/webhook` for `checkout.session.completed` and `customer.subscription.updated`/`deleted`. Without them the plan shows as "coming soon". `DAILY_LEADS_PRICE_USD` sets the price shown (default 99). |
+| `DOCS_SERVICE_URL`, `DOCS_SERVICE_KEY` | **Forms and PDFs**: agency forms filled from your profile, real proposal PDFs with page numbers, one-PDF submission packages, and reading scanned PDFs and old Word, RTF and OpenDocument attachments | Run the docs service in `services/docs` (Docker; it builds PdfCraft and WordCraft from source) and point Kontract at it. Both share the key: `openssl rand -hex 32`. Without it, forms are listed for you to fill and PDFs come from printing the page. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Lead digest emails to subcontractors (weekly on free, daily on paid) | resend.com, with a verified sending domain. `DIGEST_HOUR_UTC` sets the send hour (default 12, about 7am Central). Without them, leads are only in the app. |
 
 ## What's on screen
@@ -69,13 +70,25 @@ When you open a SAM.gov notice, Kontract lists its attachments from SAM.gov (no 
 
 For **state and local bids**, with `FIRECRAWL_API_KEY` set, Kontract reads the bid's page on the portal (rendered, since most portals are JavaScript apps) and any public documents it links: Delaware's bid pages link their PDFs, so a Delaware bid gets the same facts. Most other portals (LA RAMP, NYC PASSPort) keep documents behind a free vendor login; then the page text is read and the card links to the portal.
 
-That's free and takes a few seconds (the 11 attachments on a VA roof job, including a 406-page spec book, read in about 5 seconds). The bid snapshot shows your price against their range, and the fit score marks a $1M+ job, required bonds and a missed site visit. Scanned PDFs (no text layer) are marked, not read.
+That's free and takes a few seconds (the 11 attachments on a VA roof job, including a 406-page spec book, read in about 5 seconds). The bid snapshot shows your price against their range, and the fit score marks a $1M+ job, required bonds, a missed site visit and the **limit on subcontracting** (FAR 52.219-14: on a set-aside, a sub that isn't a small business too can get at most half of what you're paid for services). A **page limit** on the proposal is read too, and checked against your PDF.
+
+With the docs service, **scanned PDFs are read by OCR** (the first 40 pages; a 19-page scanned Air Force solicitation reads in about a minute) and **old Word (`.doc`), RTF and OpenDocument files** are read like the others. Without it, scans are marked and those files skipped.
 
 With `ANTHROPIC_API_KEY`, **Read the scope with Claude** (about $0.20 a bid, on request) lists the scope item by item with quantities, the trades needed, questions for your sub and risks. Every item must quote the words it came from, and items whose quote isn't in the documents are dropped. **Use as pricing lines** turns the scope into your price lines. The scope sent to subs (and the quote page) includes sizes, scope items, requirements and wage rates, never the budget.
 
+### Forms, PDFs and the submission package
+
+With the docs service, the Proposal tab lists the **forms to send back** found in the bid documents. **Fill from your profile** fills a PDF form with your company name, address, UEI, CAGE code, phone, email, the signer's name and title and today's date, then shows each changed page and lists what it placed and what's left for you (signing it, entering prices). It never signs and never adds prices.
+
+- **Fillable forms:** the form's own fields, matched by name, only the offeror's (never the contracting officer's).
+- **Flat forms** (most SF-1449s posted on SAM.gov): text beside the printed block labels (17a, its code and facility code boxes, the phone, 30b, 30c on an SF-1449; 8, 15A and 15C on an SF-30), and beside prompts an agency typed into the form ("COMPANY NAME:", "UEI:").
+- **Digitally signed forms:** a form the agency signed can't be changed without breaking the signature, so Kontract says so.
+
+**PDF** makes a real PDF of the proposal (or the scope of work for subs) with a running header and "Page X of Y", and counts its pages for the page-limit check. **Package** gives one PDF: the proposal, then each filled form, with a bookmark for each. Without the docs service, PDF prints the page.
+
 ### Quote links
 
-On the Subcontractors tab, **Get quote link** makes a private link for one sub (no account needed). They open it on their phone, see the scope of work, the line items and quantities, the due date and your contact details, and enter a price per line, a start date, whether they're insured, and notes. **None of your pricing, markup or margin is on that page**, and the government's emails and phone numbers are scrubbed from the scope. When they send it, the quote lands in the bid on its own (the app checks every minute and when you come back to the tab): the sub is marked quoted with their total and per-line prices, an unpriced bid is filled with their cost plus your default markup, and the quote is logged on their bench record. A revised quote replaces the old one. The card shows whether the link was opened. **Preview** opens the page exactly as the sub sees it, without counting as them opening it, and the card warns when your company name is blank or the scope still has [blanks] the sub would see.
+On the Subcontractors tab, **Get quote link** makes a private link for one sub (no account needed). They open it on their phone, see the scope of work, the line items and quantities, the due date and your contact details, and enter a price per line, a start date, whether they're insured, and notes. **None of your pricing, markup or margin is on that page**, and the government's emails and phone numbers are scrubbed from the scope. When the bid documents have been read, the page also links the agency's own statement of work (only work statements, never one the budget was found in). When they send it, the quote lands in the bid on its own (the app checks every minute and when you come back to the tab): the sub is marked quoted with their total and per-line prices, an unpriced bid is filled with their cost plus your default markup, and the quote is logged on their bench record. A revised quote replaces the old one. The card shows whether the link was opened. **Preview** opens the page exactly as the sub sees it, without counting as them opening it, and the card warns when your company name is blank or the scope still has [blanks] the sub would see.
 
 ### Permit leads
 
@@ -195,6 +208,10 @@ src/components/      The UI
 | `GET /api/permits/sources` | States, markets, permit and bid feeds with health, trades and kinds of work |
 | `POST /api/permits/check` | Re-pull every feed now and return fresh health |
 | `POST /api/opportunities/details` `{opportunity, claude?}` | Read a notice's attachments: budget, bonds, dates, requirements, forms (and Claude's scope reading with `claude: true`) |
+| `POST /api/forms/fill` `{dealId, docId, date}` | Fill one of a tracked bid's PDF forms from the company profile (docs service): what was placed, what's left, previews |
+| `GET /api/forms/file?deal=&doc=&name=` | Download a filled form |
+| `POST /api/proposal/pdf` `{dealId, kind: "proposal"\|"sow", doc}` | The editor's document as a PDF with page numbers (docs service); the page count in `X-Page-Count` |
+| `POST /api/proposal/package` `{dealId, doc, formIds}` | One PDF: the proposal, then the filled forms |
 | `POST /api/subs/website` `{url}` | Read a business's website (Firecrawl): emails, phones, licenses, services, area |
 | `GET/PUT /api/crm`, `DELETE /api/crm/:id` | Your sub bench |
 | `GET/POST /api/leads/share` `{permit, trade, contactId? \| toName, toEmail?, note?}` | Leads you've passed to subs, and pass one |
@@ -234,7 +251,7 @@ npm run typecheck
 
 Accounts, bids, profiles and CRM contacts live in one SQLite file, `.data/kontract.db`; the SAM.gov index is `.data/sam-opportunities.jsonl`. Run it somewhere with a persistent disk: a VPS, or Railway/Render with a volume mounted and `DATA_DIR` pointing at it. `npm run build && npm start` runs the production server (it listens on `PORT`). It holds the notice index in memory (about 300–400 MB), and needs to reach sam.gov, usaspending.gov and the cities' open-data portals.
 
-On Railway: one service from this repo, a volume mounted at `/data`, and these variables: `DATA_DIR=/data`, `BETTER_AUTH_URL` (the public `https://…` URL; quote links, invites and the MCP server use it), `TRUSTED_IP_HEADER=x-real-ip` (so sign-in rate limits are per visitor), plus whichever API keys you use, and `KONTRACT_SERVICE_KEYS` for the engine API. For the paid plan, point a Stripe webhook at `https://<your-domain>/api/stripe/webhook`. `BETTER_AUTH_SECRET` is optional there: without it a secret is generated once into the volume. Anyone with the URL can create an account, so share it with the people you want.
+On Railway: one service from this repo, a volume mounted at `/data`, and these variables: `DATA_DIR=/data`, `BETTER_AUTH_URL` (the public `https://…` URL; quote links, invites and the MCP server use it), `TRUSTED_IP_HEADER=x-real-ip` (so sign-in rate limits are per visitor), plus whichever API keys you use, and `KONTRACT_SERVICE_KEYS` for the engine API. For forms and PDFs, add a second service from this repo with Root Directory `services/docs` (it builds from its Dockerfile, takes about 20 minutes the first time, and needs no public domain), give both services the same `DOCS_SERVICE_KEY`, and set `DOCS_SERVICE_URL=http://<docs service>.railway.internal:8080` on Kontract. For the paid plan, point a Stripe webhook at `https://<your-domain>/api/stripe/webhook`. `BETTER_AUTH_SECRET` is optional there: without it a secret is generated once into the volume. Anyone with the URL can create an account, so share it with the people you want.
 
 A bids file from before accounts existed (`.data/kontract.json`) is imported into the first account created, then renamed.
 

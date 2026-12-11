@@ -21,6 +21,8 @@ export function trimDetails(d: BidDetails, maxBytes = MAX_DETAILS_BYTES): BidDet
     evaluation: cite(d.evaluation),
     sizes: d.sizes.map((s) => cite(s)!),
     requirements: d.requirements.map((r) => cite(r)!),
+    ...(d.subcontractingLimit !== undefined ? { subcontractingLimit: cite(d.subcontractingLimit) } : {}),
+    ...(d.pageLimit !== undefined ? { pageLimit: cite(d.pageLimit) } : {}),
     reading: d.reading ? { ...d.reading, scope: d.reading.scope.map((s) => ({ ...s, quote: trim(s.quote) })) } : d.reading,
   };
   const size = () => Buffer.byteLength(JSON.stringify(out));

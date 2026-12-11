@@ -6,8 +6,11 @@ import { extractBidDetails, type ReadDoc } from "./bid-details";
 import { bidText, buildCorpus, cleanPageMarkdown, docRank, documentLinks, locateQuote, orderDocs, verifyReading } from "./bid-reading";
 import { billClaude, ClaudeError, fallback, getClient, hasClaude, MODEL } from "./claude";
 import { docText, DocTextError, extOf, readable } from "./doc-text";
+import { DocsError, hasDocsService, ocrPages, wordText } from "./docs-client";
 import { hasFirecrawl, scrape } from "./firecrawl";
 import { fetchAttachments, hasSamKey } from "./sam";
+import { joinPages } from "./pdf-steps";
+import { isPublicUrl } from "./url-guard";
 import { cached } from "./store";
 import type { BidDetails, BidDocument, BidTextDocument, Opportunity, QuoteCheck } from "./types";
 
@@ -107,8 +110,20 @@ function fingerprint(o: Opportunity, docs: BidDocument[]): string {
   return h.digest("hex").slice(0, 16);
 }
 
-async function download(d: BidDocument): Promise<Uint8Array> {
-  const res = await fetch(d.url, { cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(90_000) });
+/** Download an attachment: public links only, every redirect checked too (SAM.gov redirects to S3). */
+export async function downloadDocument(d: Pick<BidDocument, "url">): Promise<Uint8Array> {
+  const signal = AbortSignal.timeout(90_000);
+  let url = d.url;
+  let res: Response | null = null;
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isPublicUrl(url)) throw new DocTextError("Not a public link");
+    res = await fetch(url, { cache: "no-store", redirect: "manual", signal });
+    const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!next) break;
+    url = new URL(next, url).toString();
+    res = null;
+  }
+  if (!res) throw new DocTextError("Too many redirects");
   if (!res.ok) throw new DocTextError(`Download failed (${res.status})`);
   const len = Number(res.headers.get("content-length"));
   if (len > MAX_FILE) throw new DocTextError("Too large to read here");
@@ -119,13 +134,36 @@ async function download(d: BidDocument): Promise<Uint8Array> {
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 10 * 1024 * 1024 ? 0 : 1)} MB`;
 
+// Old Word, RTF and OpenDocument files, read by the docs service when it's set up.
+const LEGACY = new Set(["doc", "rtf", "odt"]);
+const canRead = (name: string) => readable(name) || (LEGACY.has(extOf(name)) && hasDocsService());
+
+/** One attachment's text: a scan goes through OCR and old formats through the docs service, when it's set up. */
+async function attachmentText(d: BidDocument, bytes: Uint8Array): Promise<{ text: string; pages?: number; scanned: boolean; note?: string }> {
+  if (LEGACY.has(extOf(d.name))) return { text: await wordText(d.name, bytes), scanned: false };
+  // pdf.js takes over (and empties) the buffer it reads, so keep the original for OCR.
+  const ocrable = extOf(d.name) === "pdf" && hasDocsService();
+  const doc = await docText(d.name, ocrable ? bytes.slice() : bytes);
+  if (!doc.scanned || !ocrable) return { text: doc.text, pages: doc.pages, scanned: Boolean(doc.scanned) };
+  try {
+    const pages = await ocrPages(bytes, doc.pages ?? 1);
+    const text = joinPages(pages);
+    if (text.replace(/\s/g, "").length < 200) return { text: doc.text, pages: doc.pages, scanned: true, note: "A scan; OCR found almost no text" };
+    const more = (doc.pages ?? 0) > 40 ? ` (the first 40 of ${doc.pages} pages)` : "";
+    return { text, pages: doc.pages, scanned: false, note: `A scan, read by OCR${more}. Check numbers against the page.` };
+  } catch (err) {
+    console.error("OCR failed", d.name, (err as Error).message);
+    return { text: doc.text, pages: doc.pages, scanned: true, note: "A scan; OCR couldn't read it" };
+  }
+}
+
 /** Download and read each attachment, a few at a time. */
 async function readAll(list: BidDocument[]): Promise<{ documents: BidDocument[]; texts: ReadDoc[] }> {
   const texts: ReadDoc[] = [];
   const documents = list.map((d) => ({ ...d }));
   const queue = documents.filter((d) => {
     if (d.note) return false;
-    if (!readable(d.name)) {
+    if (!canRead(d.name)) {
       d.note = extOf(d.name) ? `.${extOf(d.name)} files can't be read here` : "Unknown file type";
       return false;
     }
@@ -139,15 +177,21 @@ async function readAll(list: BidDocument[]): Promise<{ documents: BidDocument[];
     Array.from({ length: 3 }, async () => {
       for (let d = queue.shift(); d; d = queue.shift()) {
         try {
-          const doc = await docText(d.name, await download(d));
+          const doc = await attachmentText(d, await downloadDocument(d));
           d.read = doc.scanned ? "scanned" : "read";
           d.pages = doc.pages;
           d.chars = doc.text.length;
-          if (doc.scanned) d.note = "A scan with no text layer";
-          else texts.push({ id: d.id, name: d.name, text: doc.text });
+          if (doc.note) d.note = doc.note;
+          else if (doc.scanned) d.note = "A scan with no text layer";
+          if (!doc.scanned) texts.push({ id: d.id, name: d.name, text: doc.text });
         } catch (err) {
           d.read = "failed";
-          d.note = err instanceof DocTextError ? err.message : err instanceof Error && err.name === "TimeoutError" ? "Download timed out" : "Couldn't read it";
+          d.note =
+            err instanceof DocTextError || err instanceof DocsError
+              ? err.message
+              : err instanceof Error && err.name === "TimeoutError"
+                ? "Download timed out"
+                : "Couldn't read it";
         }
       }
     }),
@@ -202,7 +246,7 @@ export async function readBid(o: Opportunity): Promise<BidDetails> {
   const key = `${o.id}:${fp}`;
   const running = inflight.get(key);
   if (running) return running;
-  const job = cached(`bid:${key}`, DETAILS_TTL, async () => {
+  const job = cached(`bid:${hasDocsService() ? "docs:" : ""}${key}`, DETAILS_TTL, async () => {
     const { documents, texts } = await textsFor(o, list, fp);
     return extractBidDetails(o.id, texts, documents, fp);
   }).finally(() => inflight.delete(key));

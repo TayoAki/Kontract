@@ -31,4 +31,5 @@ curl -s -X POST http://localhost:3000/api/subcontractors -H 'Content-Type: appli
 - A sub that already worked that facility is a strong sign. Ask.
 
 ## Learnings
+- On a set-aside, check the bid's details for the limit on subcontracting (FAR 52.219-14). A sub that isn't a small business under the notice's NAICS size standard can get at most half of what the government pays you for services (75% for specialty trade construction, 85% for general construction, measured differently). Prefer small-business subs, and ask each one to confirm it.
 - Service subs are easier than manufacturers: explain once that the government pays net 30 after the work, and you pay them when you're paid.

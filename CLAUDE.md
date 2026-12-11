@@ -46,6 +46,7 @@ Kontract helps a small business win government service contracts as the prime co
 | `src/lib/auth.ts`, `db.ts` | Better Auth accounts (email + password), the OAuth server AI assistants sign in through, and the SQLite file `.data/kontract.db` |
 | `src/lib/service-auth.ts`, `service-usage.ts`, `engine.ts`, `v1-shape.ts`, `cost-meter.ts`, `prices.ts`, `api-v1.ts` | The engine API (`/api/v1`) for Magpie: service keys and workspaces, usage rows, shared query parsing and notice lookup, response size rules, per-request cost metering and the price table, and the generated response types (`npm run api-v1-types`) |
 | `src/lib/mcp-tools.ts`, `mcp-format.ts`, `rate-limit.ts`, `oauth-registration.ts` | The MCP server's 18 tools (`/api/mcp`), the compact shapes they return, per-user limits on outside lookups, and labelling localhost-only OAuth clients as native |
+| `src/lib/docs-client.ts`, `pdf-steps.ts`, `form-fill.ts`, `forms.ts`, `proposal-pdf.ts`, `deal-files.ts`, `url-guard.ts` | The docs service (`services/docs`: PdfCraft and WordCraft behind a small HTTP API): OCR and old Word files for bid reading; filling agency forms from the profile (fields by name, flat forms beside their printed labels; never signs); proposal and scope PDFs and the submission package; files kept per bid; public-links-only downloads |
 | `src/lib/store.ts` | Per-user records in SQLite (deals, profile, bench contacts, account, prospects) and `.data/cache.json` (the SAM.gov index is `.data/sam-opportunities.jsonl`) |
 
 ## Operating principles

@@ -52,6 +52,13 @@ const INTEGRATIONS = [
     setup: "Set FIRECRAWL_API_KEY and restart. Each page read costs one credit.",
   },
   {
+    key: "docs" as const,
+    name: "Forms and PDFs",
+    what: "Fills agency forms from your profile, makes proposal PDFs and submission packages, and reads scanned PDFs and old Word files.",
+    off: "Off: forms are listed for you to fill, PDFs come from printing the page, and scans are skipped.",
+    setup: "Deploy the docs service (services/docs) and set DOCS_SERVICE_URL and DOCS_SERVICE_KEY.",
+  },
+  {
     key: "usaspending" as const,
     name: "Past award pricing",
     what: "What the government paid before and who won similar work, from USAspending.gov.",

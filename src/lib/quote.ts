@@ -1,6 +1,8 @@
+import { docRank } from "./bid-reading.ts";
 import { placeLabel } from "./format.ts";
 import { rulesBreakdown } from "./rules.ts";
 import { quoteDueDate, sowTemplate, workSummary } from "./templates.ts";
+import { isPublicUrl } from "./url-guard.ts";
 import type { CompanyProfile, Deal, PriceLine, Subcontractor } from "./types.ts";
 
 // The online quote: what a subcontractor sees when they open the link (the
@@ -30,6 +32,8 @@ export interface QuoteSnapshot {
   prime: { company: string; contactName: string; email: string; phone: string };
   subName: string;
   createdAt: string;
+  /** The agency's own work statements (public links). Never a document the budget was found in. */
+  agencyDocs?: { name: string; url: string }[];
 }
 
 export interface QuoteResponse {
@@ -76,6 +80,22 @@ export const scrubContacts = (s: string) => s.replace(EMAIL, "[contact removed]"
 /** Lines a sub can price: description, unit and quantity only. */
 const toQuoteLine = (l: PriceLine): QuoteLine => ({ id: l.id, description: l.description, unit: l.unit, quantity: l.quantity });
 
+/**
+ * The agency's statement or performance work statement, to read alongside the
+ * prime's scope. Only work statements (not price schedules or forms), only
+ * public links, and never one the government's budget was found in: what a
+ * sub sees carries no pricing.
+ */
+export function agencyWorkStatements(deal: Deal): { name: string; url: string }[] {
+  const d = deal.details?.noticeId === deal.opportunity.id ? deal.details : null;
+  if (!d) return [];
+  const priced = new Set([d.budget?.doc, d.priceForm?.doc].filter(Boolean));
+  return d.documents
+    .filter((x) => docRank(x.name) === 2 && !x.note && x.read !== "failed" && !priced.has(x.name) && isPublicUrl(x.url))
+    .slice(0, 4)
+    .map((x) => ({ name: x.name, url: x.url }));
+}
+
 export function quoteSnapshot(deal: Deal, sub: Pick<Subcontractor, "name">, profile: CompanyProfile, now: Date = new Date()): QuoteSnapshot {
   const o = deal.opportunity;
   const b = deal.breakdown ?? rulesBreakdown(o, now);
@@ -94,6 +114,7 @@ export function quoteSnapshot(deal: Deal, sub: Pick<Subcontractor, "name">, prof
     prime: { company: profile.companyName, contactName: profile.contactName, email: profile.email, phone: profile.phone },
     subName: sub.name,
     createdAt: now.toISOString(),
+    agencyDocs: agencyWorkStatements(deal),
   };
 }
 

@@ -73,3 +73,12 @@ test("construction scores below a plain service job", () => {
   assert.equal(b.criteria[0]!.label, "Construction or repair");
   assert.equal(a.score - b.score, 10);
 });
+
+test("the limit on subcontracting shows as a flag, without changing the score", () => {
+  const o = sampleOpportunities(new Date("2026-10-28T12:00:00Z"))[0]!;
+  const details = { noticeId: o.id, readAt: "", fingerprint: "f", documents: [], budget: null, bonds: null, siteVisit: null, questionsDue: null, period: null, wageDeterminations: [], evaluation: null, sizes: [], requirements: [], forms: [], priceForm: null, subcontractingLimit: { value: "Limitations on subcontracting (FAR 52.219-14)", quote: "52.219-14 Limitations on Subcontracting", doc: "RFQ.pdf" } };
+  const now = new Date("2026-10-28T12:00:00Z");
+  const flagged = fitScore(o, now, details);
+  assert.equal(flagged.criteria.find((c) => c.key === "subcontracting")?.label, "Limit on subcontracting");
+  assert.equal(flagged.score, fitScore(o, now, { ...details, subcontractingLimit: null }).score);
+});

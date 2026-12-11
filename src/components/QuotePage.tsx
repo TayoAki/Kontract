@@ -141,6 +141,19 @@ export function QuotePage({ token, preview = false }: { token: string; preview?:
               ))}
             </ul>
           )}
+          {s.agencyDocs?.length ? (
+            <div className="text-[13px] text-ink-2">
+              <span className="font-medium text-ink">The agency&apos;s own description of the work: </span>
+              {s.agencyDocs.map((d, i) => (
+                <span key={d.url}>
+                  {i > 0 && ", "}
+                  <a href={d.url} target="_blank" rel="noreferrer" className="text-accent-ink underline underline-offset-2">
+                    {d.name}
+                  </a>
+                </span>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         <form onSubmit={submit} className="space-y-6">

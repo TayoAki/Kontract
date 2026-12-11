@@ -297,14 +297,51 @@ function requirements(docs: ReadDoc[]): Cited<string>[] {
   return out;
 }
 
+// FAR 52.219-14 (or its title). It's a clause, so the boilerplate filter
+// would drop it; it's kept because it decides who can do the work.
+const SUBCONTRACTING = /\b52\.219-14\b|limitations? on subcontracting/i;
+
+function subcontractingLimit(docs: ReadDoc[]): Cited<string> | null {
+  for (const d of docs) {
+    const m = SUBCONTRACTING.exec(d.text);
+    if (m) return cite("Limitations on subcontracting (FAR 52.219-14)", d.text, m.index, m[0].length, d.name);
+  }
+  return null;
+}
+
+const PAGE_LIMIT = /(?:not (?:to )?exceed|no (?:more|longer) than|limited to|maximum of|max(?:imum)?\.?|up to)\s+(?:a total of\s+)?(?:[a-z]+(?:-[a-z]+)?\s+)?\(?(\d{1,3})\)?\s+(?:single-sided\s+|double-sided\s+|typed\s+|numbered\s+)*pages?\b|\b(\d{1,3})[- ]page (?:limit|maximum)/i;
+
+function pageLimit(docs: ReadDoc[]): Cited<number> | null {
+  for (const d of docs) {
+    const re = new RegExp(PAGE_LIMIT.source, "gi");
+    for (const m of d.text.matchAll(re)) {
+      const n = Number(m[1] ?? m[2]);
+      if (!n || n > 300) continue;
+      const hit = cite(n, d.text, m.index!, m[0].length, d.name);
+      // "Page 3 of 19" footers and clause text aren't limits on the proposal.
+      if (!/propos|quot|offer|response|volume|technical|narrative|submi|capabilit|past performance/i.test(hit.quote) || boilerplate(hit.quote)) continue;
+      return hit;
+    }
+  }
+  return null;
+}
+
 const FORM_NAME = /\bform\b|price|pricing|breakdown|schedule|bid sheet|cost proposal|questionnaire|experience|past performance|reference|\bSF[- ]?(?:1442|1449|18|30|33|24|25)\b|certification|representation|attachment [a-z0-9]\b/i;
 
+// Attachments that describe the work or answer questions, not forms to send back (unless they're a standard form).
+const NOT_A_FORM = /wage|decision|\bWD\b|\bSCA\b|specification|drawing|site visit|sign-?in|statement of work|\bSOW\b|\bPWS\b|performance work|questions?|answers|\bQ ?& ?A\b/i;
+const STANDARD_FORM = /\bSF[- ]?(?:1442|1449|18|30|33|24|25)\b/i;
+
 function forms(documents: BidDocument[], docs: ReadDoc[]): string[] {
-  const out = documents.filter((d) => FORM_NAME.test(d.name) && !/wage|decision|specification|drawing|site visit log|sign-?in/i.test(d.name)).map((d) => d.name);
+  // "SF1449_12444127Q0002.pdf" reads as "SF1449 12444127Q0002.pdf".
+  const named = (d: BidDocument) => d.name.replace(/_+/g, " ");
+  const out = documents.filter((d) => FORM_NAME.test(named(d)) && (STANDARD_FORM.test(named(d)) || !NOT_A_FORM.test(named(d)))).map((d) => d.name);
+  const attached = (n: string) => out.some((name) => new RegExp(String.raw`\bSF[- ]?${n}\b`, "i").test(name.replace(/_+/g, " ")));
   const all = docs.map((d) => d.text).join("\n");
-  if (/\bSF[- ]?1442\b|standard form 1442/i.test(all)) out.push("SF 1442 (construction offer form)");
-  else if (/\bSF[- ]?1449\b|standard form 1449/i.test(all)) out.push("SF 1449 (offer form)");
-  if (/\bSF[- ]?24\b/i.test(all) && /bid bond/i.test(all)) out.push("SF 24 (bid bond)");
+  if (/\bSF[- ]?1442\b|standard form 1442/i.test(all)) {
+    if (!attached("1442")) out.push("SF 1442 (construction offer form)");
+  } else if (/\bSF[- ]?1449\b|standard form 1449/i.test(all) && !attached("1449")) out.push("SF 1449 (offer form)");
+  if (/\bSF[- ]?24\b/i.test(all) && /bid bond/i.test(all) && !attached("24")) out.push("SF 24 (bid bond)");
   return [...new Set(out)].slice(0, 12);
 }
 
@@ -346,6 +383,8 @@ export function extractBidDetails(noticeId: string, docs: ReadDoc[], documents: 
     requirements: requirements(ordered),
     forms: forms(documents, ordered),
     priceForm: priceForm(ordered, documents),
+    subcontractingLimit: subcontractingLimit(ordered),
+    pageLimit: pageLimit(ordered),
   };
 }
 

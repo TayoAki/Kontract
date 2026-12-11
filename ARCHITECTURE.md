@@ -30,6 +30,7 @@ flowchart LR
     USA[USAspending.gov]
     PAID[Google Places or Apify, Firecrawl, Claude, Resend, Stripe]
   end
+  DOCS[Docs service<br/>PdfCraft + WordCraft<br/>private network]
   P --> APP
   S --> APP
   AI --> MCP
@@ -45,6 +46,7 @@ flowchart LR
   LIB --> SOC
   LIB --> USA
   LIB --> PAID
+  LIB --> DOCS
 ```
 
 There are four doors into the same code:
@@ -85,6 +87,8 @@ src/lib/                 All logic. Pure modules have a .test.ts next to them;
                          anything importing "server-only" talks to disk or the network.
 src/instrumentation.ts   Runs once at server start: starts the background jobs
 scripts/api-v1-types.ts  Generates src/lib/api-v1.ts (the engine API's types)
+services/docs/           The docs service: Dockerfile and a small HTTP wrapper (server.mjs) around
+                         PdfCraft and WordCraft, deployed as its own Railway service
 directives/              SOPs an agent follows for each step of a bid
 ```
 
@@ -117,6 +121,7 @@ Everything the server writes goes in `DATA_DIR` (default `./.data`, `/data` on R
 | `auth-secret` | The secret Better Auth signs sessions with, generated on first start when `BETTER_AUTH_SECRET` isn't set | Everyone is signed out, and AI assistants have to reconnect. Keep it with the database. |
 | `sam-opportunities.jsonl` | The SAM.gov index: one metadata line, then one notice per line with its description | Rebuilt on the next download (a few minutes) |
 | `cache.json` | Key/value cache with expiry times (written to a temp file, then renamed) | Rebuilt as people use the app; past lookups cost again |
+| `bid-files/` | Filled forms and the latest proposal PDF per bid, for the submission package (folders and names are hashes) | Users fill the forms again |
 
 ### Tables in `kontract.db`
 
@@ -181,7 +186,9 @@ Everything the server writes goes in `DATA_DIR` (default `./.data`, `/data` on R
   - PDFs are read with `unpdf`, up to 600 pages, with a `[Page N]` line where each page starts.
   - HTML, TXT and CSV are read as text. Old `.doc`, `.xls` and `.ppt` files are skipped.
   - A PDF with almost no text layer is reported as a scan.
-- **The facts:** `bid-details.ts` is free rules that find the budget, bonds, site visit, dates, wage determinations, how quotes are judged, sizes, requirements, forms and the price form. Each fact keeps the sentence it came from and the document's name.
+- **With the docs service** (`docs-client.ts`): a scanned PDF goes through OCR (PdfCraft, the first 40 pages, about 3 seconds a page), and old `.doc`, `.rtf` and `.odt` files are read by WordCraft. The rule cache is kept apart (`bid:docs:…`), so turning the service on re-reads bids that had scans.
+- **Public links only** (`url-guard.ts`): downloads refuse localhost, private and link-local addresses and `*.internal` hosts, and every redirect is checked too. Links from a state or local portal page can't reach the docs service or anything else inside Railway.
+- **The facts:** `bid-details.ts` is free rules that find the budget, bonds, site visit, dates, wage determinations, how quotes are judged, sizes, requirements, forms, the price form, a page limit on the proposal, and the limitations-on-subcontracting clause (FAR 52.219-14). Each fact keeps the sentence it came from and the document's name.
 - **Claude's reading (`readBidWithClaude`):**
   - Claude gets an excerpted corpus (`buildCorpus`, about 200,000 characters).
   - It returns the scope item by item, the trades, questions for subs, and risks.
@@ -255,8 +262,15 @@ Every key is optional. Without one, that feature falls back as shown.
 - **Sub bench (`crm.ts`):** contacts move through the stages Found → Contacted → Quoted → Active sub (or Not a fit). The bench tracks touches, follow-ups, and the jobs each sub quoted or won.
 - **Proposal (`DocEditor.tsx`, `proposal-doc.ts`, `placeholders.ts`):**
   - The editor is TipTap. A draft streams in as Markdown.
-  - The Word export is built from the editor's ProseMirror JSON. PDF comes from printing the page.
+  - The Word export is built from the editor's ProseMirror JSON. With the docs service, the server builds the same Word file, WordCraft converts it to PDF, and PdfCraft adds a running header and "Page X of Y" (`proposal-pdf.ts`). Without it, PDF prints the page.
   - Blanks are written `[like this]` and listed before submitting, and nothing invents licenses, past performance or numbers.
+- **Agency forms (`form-fill.ts`, `forms.ts`, `/api/forms/*`):**
+  - The server lists the notice's documents again itself (a link from the browser is never fetched), downloads the form, and asks the docs service for its fields and the positions of known labels (`surveySteps`).
+  - `planFill` decides what goes where. A fillable form gets its fields filled by name, only the offeror's. A flat one gets text beside its printed block labels (SF-1449: 17a, code, facility code, phone, 30b, 30c; SF-30: 8, code, facility code, 15A, 15C), and beside prompts an agency typed in ("COMPANY NAME:"). Email and phone prompts count only next to a company or contact prompt, because on an SF-30 they're the contracting office's.
+  - It never signs and never places prices. The result lists what was placed and what's left, with pictures of the changed pages. The filled PDF is kept in `DATA_DIR/bid-files/<hash>/<hash>/` (`deal-files.ts`).
+  - A form the agency signed digitally is refused, because changing it would break the signature.
+- **Submission package (`/api/proposal/package`):** the proposal PDF, then each filled form, combined by PdfCraft with a bookmark per file, titled, as one download.
+- **Sub documents:** the scope of work downloads as a PDF the same way. The quote page links the agency's own work statements (`agencyWorkStatements`): work statements only, public links only, never one the budget was found in.
 - **Sub leads (`plans.ts`, `sub-leads.ts`, `digests.ts`, `digest-email.ts`, `email.ts`):**
   - The free plan gets the 10 best leads of the week, picked once a week. The daily plan gets every new lead.
   - Digests go out at `DIGEST_HOUR_UTC` (default 12, about 7am Central): daily on the paid plan, Mondays on free.
@@ -330,6 +344,7 @@ Magpie keeps each customer's own data (bids, subs, proposals) and calls Kontract
 | `TRUSTED_IP_HEADER` | Behind a proxy | `x-real-ip` on Railway, so sign-in limits are per visitor. |
 | `PORT` | Set by the host | The port `next start` listens on (Railway routes the domain to 8080). |
 | `NODE_OPTIONS` | Recommended | Gives Node enough memory for the SAM.gov index. |
+| `DOCS_SERVICE_URL`, `DOCS_SERVICE_KEY` | For forms and PDFs | Where the docs service is (`http://<service>.railway.internal:8080` on Railway) and the key both share (`openssl rand -hex 32`). Without them, forms are listed only, PDFs print, and scans and old Word files are skipped. |
 | `KONTRACT_SERVICE_KEYS` | For the engine API | Comma-separated service keys (`openssl rand -hex 32`). Without one, every `/api/v1` route but health answers 401. |
 | `SAM_API_KEY` | Optional | Fallback for listing a notice's attachments. |
 | `SAM_BULK_URL` | Optional | Overrides the address of SAM.gov's daily file. |
@@ -400,6 +415,7 @@ What runs today:
 - **Domain:** `kontract-production.up.railway.app`, routed to port 8080.
 - **Volume:** `kontract-data`, 50 GB, mounted at `/data`.
 - **Variables:** `BETTER_AUTH_URL`, `DATA_DIR`, `FIRECRAWL_API_KEY`, `GOOGLE_PLACES_API_KEY`, `KONTRACT_SERVICE_KEYS`, `NODE_OPTIONS`, `PORT`, `RAILPACK_NODE_VERSION`, `SAM_API_KEY` and `TRUSTED_IP_HEADER`.
+- **Docs service:** a second service, `kontract-docs`, from the same repo and branch with Root Directory `services/docs`, built from its Dockerfile. It has no public domain; Kontract reaches it on the private network. Its variable is `DOCS_SERVICE_KEY`, and Kontract has `DOCS_SERVICE_URL` and the same `DOCS_SERVICE_KEY`.
 - **Not set yet:** `ANTHROPIC_API_KEY`, Resend and Stripe. Those features run on their fallbacks.
 
 To stand it up again:
@@ -409,17 +425,19 @@ To stand it up again:
 3. **Give it memory.** At least 1 GB. Set `NODE_OPTIONS` so Node can use it, and `RAILPACK_NODE_VERSION` to Node 22.13 or newer.
 4. **Make a public domain** and set `BETTER_AUTH_URL` to its `https://` address, with no trailing slash. Set `TRUSTED_IP_HEADER=x-real-ip`.
 5. **Add the keys** you use from the Configuration table, plus `KONTRACT_SERVICE_KEYS` if Magpie calls it. The same key must also be set on the Magpie side.
-6. **Restore the data**, if you have a backup: put `kontract.db` and `auth-secret` into `/data` before the first start.
-7. **Deploy.** A push to the branch may not deploy on its own; redeploy from the dashboard or reconnect the source. On first start it downloads SAM.gov's file and pulls every feed.
-8. **Hook up outside services if used:**
+6. **Add the docs service** (optional): a second service from the same repo with Root Directory `services/docs`. It builds from `services/docs/Dockerfile`: it compiles PdfCraft and WordCraft from pinned commits, which takes about 20 minutes the first time, and fetches the OCR models, checking their SHA-256. Give it no public domain. Set `DOCS_SERVICE_KEY` on it, then the same key and `DOCS_SERVICE_URL=http://<its name>.railway.internal:8080` on Kontract. Its `GET /health` reports the tool versions and whether OCR works. To move to newer PdfCraft or WordCraft releases, change `PDFCRAFT_REV` and `WORDCRAFT_REV` in the Dockerfile.
+7. **Restore the data**, if you have a backup: put `kontract.db` and `auth-secret` into `/data` before the first start.
+8. **Deploy.** A push to the branch may not deploy on its own; redeploy from the dashboard or reconnect the source. On first start it downloads SAM.gov's file and pulls every feed.
+9. **Hook up outside services if used:**
    - Point a Stripe webhook at `https://<domain>/api/stripe/webhook` for the three events above.
    - Verify a sending domain in Resend for `EMAIL_FROM`.
    - Restrict the Google key to "Places API (New)" with a daily quota.
-9. **Check it:**
+10. **Check it:**
    - `GET /api/v1/health` should say `ok` with a few thousand notices and the permit feeds.
    - `/api/v1/opportunities` without a key should return 401.
    - Settings in the app shows which services are on.
    - `/.well-known/oauth-protected-resource/api/mcp` should return the MCP metadata.
+   - With the docs service, Settings shows "Forms and PDFs" as on.
 
 **Back up** `/data/kontract.db` (with `-wal` and `-shm` if the server is running, or use SQLite's `.backup`) together with `/data/auth-secret`. Everything else in `/data` rebuilds itself.
 
@@ -429,6 +447,7 @@ To stand it up again:
 |---|---|
 | Search shows sample notices | SAM.gov's download failed; the notice says why. It retries on its own every 15 minutes. Check the deploy logs and that the server can reach `sam.gov`. |
 | A city's permits stop or look stale | The Data sources screen, or `GET /api/v1/sources`. Feed health is in `feed_check`. Socrata datasets sometimes rename columns; fix the entry in `permit-sources.ts` and re-verify it by hand. |
+| Forms don't fill, PDF prints instead | The docs service: Settings shows "Forms and PDFs" off when `DOCS_SERVICE_URL` or `DOCS_SERVICE_KEY` is missing on Kontract. Its own deploy logs and `GET /health` (from inside the project) show whether the tools and OCR models loaded. A 503 "Busy" means more than 16 jobs were waiting. |
 | Sub search shows sample businesses | No `GOOGLE_PLACES_API_KEY` or `APIFY_API_TOKEN` on the server (Settings shows "off"). |
 | Bid documents won't list | SAM.gov's public resources endpoint is down or changed. `SAM_API_KEY` is the fallback (it expires every 90 days). |
 | AI assistants can't connect | `BETTER_AUTH_URL` must be set and match the public URL exactly. Check `/.well-known/oauth-protected-resource/api/mcp`. |
@@ -437,6 +456,7 @@ To stand it up again:
 
 ## Gotchas
 
+- **Docs service on Railway's private network.** The network is IPv6, so the service listens on `::`, falling back to IPv4 where there's no IPv6. Build it behind a proxy that re-signs TLS (some sandboxes do) by trusting that proxy's CA in a local copy of the Dockerfile only.
 - **Pinned auth packages.** `@better-auth/mcp` pulls in a newer `@better-auth/core` than `better-auth` itself, which breaks `npm install`. That's why `@better-auth/core`, `better-call`, `@better-auth/utils` and `@better-fetch/fetch` are pinned in `package.json`. Upgrade the Better Auth packages together.
 - **Harmless warnings at startup.** Better Auth logs `Field ... has a different type in the database. Expected string[] but got TEXT` for its OAuth tables on SQLite.
 - **No secrets in pages or logs.** Keys stay in env vars. The engine API's usage rows never hold request bodies, and the quote page is built only from `quoteSnapshot`.

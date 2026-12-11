@@ -71,3 +71,55 @@ test("bonds not required, and nothing found", () => {
   assert.equal(empty.bonds, null);
   assert.equal(empty.siteVisit, null);
 });
+
+test("the limit on subcontracting, from the clause or its title (from the OCR'd Air Force Band solicitation)", () => {
+  const band = read([
+    { name: "Notice", text: "Digital advertising support for USAF Band performances." },
+    {
+      name: "Solicitation.pdf",
+      text: "[Page 11]\nFAR Clauses Incorporated by Full Text Date Deviation 2026-00025 Jun 2026 252.203-7002 Requirement to Inform Employees of Whistleblower Rights. 52.219-14 Limitations on Subcontracting. (Deviation 2026-00038) (Feb 2026) (e)(1) Services (except construction), it will not pay more than 50 percent of the amount paid by the Government for contract performance to subcontractors that are not similarly situated entities.",
+    },
+  ]);
+  assert.equal(band.subcontractingLimit?.value, "Limitations on subcontracting (FAR 52.219-14)");
+  assert.equal(band.subcontractingLimit?.doc, "Solicitation.pdf");
+  assert.match(band.subcontractingLimit!.quote, /52\.219-14 Limitations on Subcontracting/);
+  assert.equal(read([{ name: "PWS.pdf", text: "Clean the restrooms daily." }]).subcontractingLimit, null);
+});
+
+test("a page limit on the proposal, not page footers or clause text", () => {
+  const limit = (text: string) => read([{ name: "RFQ.pdf", text }]).pageLimit;
+  assert.equal(limit("The technical proposal shall not exceed 10 pages, single-spaced, 12-point font.")?.value, 10);
+  assert.equal(limit("Quotes are limited to five (5) pages excluding resumes.")?.value, 5, "the way government documents write numbers");
+  assert.equal(limit("The technical volume shall not exceed twenty-five (25) pages.")?.value, 25);
+  assert.equal(limit("Volume I, Technical: maximum of 15 pages.")?.value, 15);
+  assert.equal(limit("The capability statement has a 2-page limit.")?.value, 2);
+  assert.equal(limit("FA706027Q00010002 Page 3 of 19 Supplies or Services"), null);
+  assert.equal(limit("Section 508 remediation of documents up to 300 pages per month."), null, "a quantity of work, not a proposal limit");
+});
+
+test("forms to send back: standard forms named with underscores count; work statements, Q&A and wage tables don't", () => {
+  const names = [
+    "SF1449_12444127Q0002.pdf",
+    "SF30_12444127Q0002.pdf",
+    "Attachment 1 - Schedule of Items.xlsx",
+    "Attachment 2 - Statement of Work.pdf",
+    "Attachment 6 - Questions and Answers.pdf",
+    "Attachment 7 - Site Visit_12444127Q0002.pdf",
+    "Attachment 4 - Subcontractor Consent Form.pdf",
+    "Attachment 3 - Past Performance Information Worksheet.pdf",
+    "Attachment 5 - SCA WD 2015-4427 r35 08.27.2026.pdf",
+    "Attachment 07-1502000-C-1 Performance Work Statement.pdf",
+    "Solicitation Amendment N4008527Q00020003 SF 30.pdf",
+  ];
+  const docs = names.map((name) => ({ name, text: "Complete and return the SF 1449 with your quote." }));
+  assert.deepEqual(read(docs).forms, [
+    "SF1449_12444127Q0002.pdf",
+    "SF30_12444127Q0002.pdf",
+    "Attachment 1 - Schedule of Items.xlsx",
+    "Attachment 4 - Subcontractor Consent Form.pdf",
+    "Attachment 3 - Past Performance Information Worksheet.pdf",
+    "Solicitation Amendment N4008527Q00020003 SF 30.pdf",
+  ]);
+  // Mentioned but not attached: the reminder line stays.
+  assert.ok(read([{ name: "RFQ.pdf", text: "Complete and return the SF 1449." }]).forms.includes("SF 1449 (offer form)"));
+});

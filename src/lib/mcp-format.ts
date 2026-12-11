@@ -141,6 +141,10 @@ export function bidDetailsOut(d: BidDetails) {
     requirements: d.requirements.map((r) => cited(r)),
     formsToReturn: d.forms,
     priceForm: d.priceForm,
+    pageLimit: cited(d.pageLimit ?? null),
+    subcontractingLimit: d.subcontractingLimit
+      ? { ...cited(d.subcontractingLimit), meaning: "On a set-aside, subs that aren't small businesses too can get at most half of what you're paid for services. A small-business sub doing the work itself is fine." }
+      : null,
   };
 }
 

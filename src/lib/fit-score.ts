@@ -60,9 +60,18 @@ function sizeCriterion(details: BidDetails | undefined): FitCriterion | null {
   return { key: "simple", label: `Small job: ${label}`, level: "good", detail: "A size one local sub can handle.", points: 20, max: 20 };
 }
 
-/** Bonds and the site visit: they don't change the score, but they can end a bid. */
+/** Bonds, the site visit and subcontracting limits: they don't change the score, but they can end a bid. */
 function documentFlags(details: BidDetails | undefined, now: Date): FitCriterion[] {
   const out: FitCriterion[] = [];
+  if (details?.subcontractingLimit)
+    out.push({
+      key: "subcontracting",
+      label: "Limit on subcontracting",
+      level: "ok",
+      detail: "Subs that aren't small businesses too can get at most half of what you're paid (more on construction). Pick a small-business sub who does the work itself.",
+      points: 0,
+      max: 0,
+    });
   const bonds = details?.bonds?.value;
   if (bonds?.length) out.push({ key: "bonds", label: "Bonds required", level: "ok", detail: `${bonds.join(", ")}. Line up a surety before you bid.`, points: 0, max: 0 });
   const visit = details?.siteVisit?.value;

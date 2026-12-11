@@ -135,3 +135,24 @@ test("facts from the bid documents reach the sub's scope, the budget never does"
   assert.match(snap.scope, /TX20260012/);
   for (const leak of ["1,000,000", "2,000,000", "$1M", "$2M", "magnitude"]) assert.ok(!snap.scope.includes(leak), `leaked ${leak}`);
 });
+
+test("the agency's work statements reach the quote page, never a priced document or a private link", async () => {
+  const { extractBidDetails } = await import("./bid-details.ts");
+  const d = deal();
+  const doc = (id: string, name: string, extra: Partial<{ url: string; note: string }> = {}) => ({ id, name, url: `https://sam.gov/api/prod/opps/v3/opportunities/resources/files/${id}/download`, size: null, postedDate: null, read: "read" as const, ...extra });
+  d.details = extractBidDetails(
+    d.opportunity.id,
+    [
+      { name: "A04_Statement_of_Work.pdf", text: "Mow and trim weekly." },
+      { name: "PWS with budget.pdf", text: "Performance work statement. The Government's estimated budget for this requirement is $720,000." },
+      { name: "Price Schedule.xlsx", text: "CLIN 0001 Mowing" },
+    ],
+    [doc("a1", "A04_Statement_of_Work.pdf"), doc("a2", "PWS with budget.pdf"), doc("a3", "Price Schedule.xlsx"), doc("a4", "Performance Work Statement.pdf", { note: "Controlled: sign in to SAM.gov to download" }), doc("a5", "SOW internal.pdf", { url: "http://10.0.0.5/sow.pdf" })],
+    "fp",
+    now,
+  );
+  assert.equal(d.details.budget?.doc, "PWS with budget.pdf");
+  const snap = quoteSnapshot(d, d.subs[0]!, profile, now);
+  assert.deepEqual(snap.agencyDocs?.map((x) => x.name), ["A04_Statement_of_Work.pdf"]);
+  assert.deepEqual(quoteSnapshot(deal(), d.subs[0]!, profile, now).agencyDocs, [], "nothing before the documents are read");
+});

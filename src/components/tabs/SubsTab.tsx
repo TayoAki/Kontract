@@ -12,11 +12,11 @@ import { recipients } from "@/lib/pricing-stats";
 import { rulesBreakdown } from "@/lib/rules";
 import { sowTemplate } from "@/lib/templates";
 import type { Deal, PermitContractor, SubStatus, Subcontractor, Vetting, WorkId } from "@/lib/types";
-import { copyDoc, downloadWord, printHtml, slug } from "../doc-actions";
+import { copyDoc, downloadPdf, downloadWord, printHtml, slug } from "../doc-actions";
 import { DocEditor } from "../DocEditor";
 import { Markdown } from "../Markdown";
 import { contractorDetail, Insured } from "../PermitDetail";
-import { api, useApp } from "../state";
+import { api, flushSaves, useApp, useIsTracked } from "../state";
 import { useDraft } from "../useDraft";
 import { Avatar, Badge, Button, Card, Chip, cx, Empty, ErrorNote, Input, Note, NumberInput, Section, Select, TextArea } from "../ui";
 import { WebsiteFacts } from "../WebsiteFacts";
@@ -80,8 +80,32 @@ function ScopeOfWork({ deal }: { deal: Deal }) {
   const draft = useDraft();
   const [editor, setEditor] = useState<Editor | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const docs = useApp((s) => Boolean(s.status?.docs));
+  const track = useApp((s) => s.track);
+  const tracked = useIsTracked(deal.id);
   const onReady = useCallback((e: Editor | null) => setEditor(e), []);
   const save = useCallback((md: string) => updateDeal(deal.id, (d) => ({ ...d, sow: md })), [deal.id, updateDeal]);
+
+  // A PDF to attach to an email: from the docs service when it's set up, else the print dialog.
+  async function pdf() {
+    if (!editor) return;
+    const title = `Scope of work: ${deal.opportunity.title}`;
+    if (!docs) {
+      if (!printHtml(editor.getHTML(), title)) say("Allow pop-ups to print or save as PDF.");
+      return;
+    }
+    setPdfBusy(true);
+    try {
+      if (!tracked) track(deal.id);
+      await flushSaves();
+      await downloadPdf(editor, deal.id, "sow", `scope-of-work-${slug(deal.opportunity.title)}.pdf`);
+    } catch (err) {
+      say(`Couldn't make the PDF: ${(err as Error).message}`);
+    } finally {
+      setPdfBusy(false);
+    }
+  }
   const text = draft.busy ? draft.text : (deal.sow ?? "");
 
   async function generate() {
@@ -126,8 +150,8 @@ function ScopeOfWork({ deal }: { deal: Deal }) {
               <Button size="sm" variant="ghost" onClick={() => void word()} busy={exporting} disabled={!editor} title="Download as Word to attach">
                 <FileDown className="size-3.5" /> Word
               </Button>
-              <Button size="sm" variant="ghost" disabled={!editor} onClick={() => editor && !printHtml(editor.getHTML(), `Scope of work: ${deal.opportunity.title}`) && say("Allow pop-ups to print or save as PDF.")} aria-label="Print or save as PDF" title="Print or save as PDF">
-                <Printer className="size-3.5" /> PDF
+              <Button size="sm" variant="ghost" disabled={!editor} busy={pdfBusy} onClick={() => void pdf()} aria-label={docs ? "Download as PDF" : "Print or save as PDF"} title={docs ? "Download as PDF to attach" : "Print or save as PDF"}>
+                {docs ? <FileDown className="size-3.5" /> : <Printer className="size-3.5" />} PDF
               </Button>
             </>
           )}

@@ -117,6 +117,14 @@ export interface BidDetails {
   forms: string[];
   /** Rows of the price form the buyer wants filled in. */
   priceForm: { doc: string; rows: string[] } | null;
+  /**
+   * The limitations-on-subcontracting clause (FAR 52.219-14) is in the
+   * solicitation: on a set-aside, subs that aren't small businesses too can
+   * get only part of what the prime is paid (half, on services).
+   */
+  subcontractingLimit?: Cited<string> | null;
+  /** A page limit on the proposal ("not to exceed 10 pages"). */
+  pageLimit?: Cited<number> | null;
   reading?: BidReading | null;
 }
 
@@ -272,6 +280,10 @@ export interface Deal {
   proposal?: string;
   subs: Subcontractor[];
   pricing: PricingModel;
+  /** Agency forms filled from the company profile (the files are kept on the server). */
+  filledForms?: FilledForm[];
+  /** Pages in the proposal PDF last made, for the page-limit check. */
+  proposalPages?: number;
 }
 
 export type DraftEvent = { type: "text"; text: string } | { type: "error"; message: string };
@@ -295,6 +307,21 @@ export type FeedStatus = "discovered" | "inspected" | "sampled" | "collecting" |
 
 export interface FeedWithHealth extends PermitFeedInfo {
   health: FeedHealth;
+}
+
+/** An agency form Kontract filled from the company profile. */
+export interface FilledForm {
+  /** The attachment's id, as in BidDetails.documents. */
+  docId: string;
+  name: string;
+  kind: "SF-1449" | "SF-30" | "form";
+  method: "fields" | "labels";
+  placed: { what: string; value: string; page: number }[];
+  /** What the user still has to do on it (sign it, enter prices). */
+  leftForYou: string[];
+  /** Profile values it needed that are empty. */
+  missing: string[];
+  filledAt: string;
 }
 
 export type FoundSub = Omit<Subcontractor, "id" | "status" | "vetting">;
