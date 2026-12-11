@@ -415,7 +415,7 @@ What runs today:
 - **Domain:** `kontract-production.up.railway.app`, routed to port 8080.
 - **Volume:** `kontract-data`, 50 GB, mounted at `/data`.
 - **Variables:** `BETTER_AUTH_URL`, `DATA_DIR`, `FIRECRAWL_API_KEY`, `GOOGLE_PLACES_API_KEY`, `KONTRACT_SERVICE_KEYS`, `NODE_OPTIONS`, `PORT`, `RAILPACK_NODE_VERSION`, `SAM_API_KEY` and `TRUSTED_IP_HEADER`.
-- **Docs service:** a second service, `kontract-docs`, from the same repo and branch with Root Directory `services/docs`, built from its Dockerfile. It has no public domain; Kontract reaches it on the private network. Its variable is `DOCS_SERVICE_KEY`, and Kontract has `DOCS_SERVICE_URL` and the same `DOCS_SERVICE_KEY`.
+- **Docs service:** a second service, `kontract-docs` (healthcheck `/health`, restart on failure, rebuilt only when `services/docs/**` changes), from the same repo and branch with Root Directory `services/docs`, built from its Dockerfile. It has no public domain; Kontract reaches it on the private network. Its variable is `DOCS_SERVICE_KEY`, and Kontract has `DOCS_SERVICE_URL` and the same `DOCS_SERVICE_KEY`.
 - **Not set yet:** `ANTHROPIC_API_KEY`, Resend and Stripe. Those features run on their fallbacks.
 
 To stand it up again:
@@ -425,7 +425,7 @@ To stand it up again:
 3. **Give it memory.** At least 1 GB. Set `NODE_OPTIONS` so Node can use it, and `RAILPACK_NODE_VERSION` to Node 22.13 or newer.
 4. **Make a public domain** and set `BETTER_AUTH_URL` to its `https://` address, with no trailing slash. Set `TRUSTED_IP_HEADER=x-real-ip`.
 5. **Add the keys** you use from the Configuration table, plus `KONTRACT_SERVICE_KEYS` if Magpie calls it. The same key must also be set on the Magpie side.
-6. **Add the docs service** (optional): a second service from the same repo with Root Directory `services/docs`. It builds from `services/docs/Dockerfile`: it compiles PdfCraft and WordCraft from pinned commits, which takes about 20 minutes the first time, and fetches the OCR models, checking their SHA-256. Give it no public domain. Set `DOCS_SERVICE_KEY` on it, then the same key and `DOCS_SERVICE_URL=http://<its name>.railway.internal:8080` on Kontract. Its `GET /health` reports the tool versions and whether OCR works. To move to newer PdfCraft or WordCraft releases, change `PDFCRAFT_REV` and `WORDCRAFT_REV` in the Dockerfile.
+6. **Add the docs service** (optional): a second service from the same repo with Root Directory `services/docs`. It builds from `services/docs/Dockerfile`: it compiles PdfCraft and WordCraft from pinned commits, which takes about 10 minutes on Railway the first time, and fetches the OCR models, checking their SHA-256. Give it no public domain. Set `DOCS_SERVICE_KEY` on it, then the same key and `DOCS_SERVICE_URL=http://<its name>.railway.internal:8080` on Kontract. Its `GET /health` reports the tool versions and whether OCR works. To move to newer PdfCraft or WordCraft releases, change `PDFCRAFT_REV` and `WORDCRAFT_REV` in the Dockerfile.
 7. **Restore the data**, if you have a backup: put `kontract.db` and `auth-secret` into `/data` before the first start.
 8. **Deploy.** A push to the branch may not deploy on its own; redeploy from the dashboard or reconnect the source. On first start it downloads SAM.gov's file and pulls every feed.
 9. **Hook up outside services if used:**
@@ -447,6 +447,7 @@ To stand it up again:
 |---|---|
 | Search shows sample notices | SAM.gov's download failed; the notice says why. It retries on its own every 15 minutes. Check the deploy logs and that the server can reach `sam.gov`. |
 | A city's permits stop or look stale | The Data sources screen, or `GET /api/v1/sources`. Feed health is in `feed_check`. Socrata datasets sometimes rename columns; fix the entry in `permit-sources.ts` and re-verify it by hand. |
+| A scanned notice takes minutes to open | OCR runs on the docs service the first time a bid with a scan is read: about 2 minutes for 19 pages on Railway. The result is cached for 30 days. |
 | Forms don't fill, PDF prints instead | The docs service: Settings shows "Forms and PDFs" off when `DOCS_SERVICE_URL` or `DOCS_SERVICE_KEY` is missing on Kontract. Its own deploy logs and `GET /health` (from inside the project) show whether the tools and OCR models loaded. A 503 "Busy" means more than 16 jobs were waiting. |
 | Sub search shows sample businesses | No `GOOGLE_PLACES_API_KEY` or `APIFY_API_TOKEN` on the server (Settings shows "off"). |
 | Bid documents won't list | SAM.gov's public resources endpoint is down or changed. `SAM_API_KEY` is the fallback (it expires every 90 days). |
